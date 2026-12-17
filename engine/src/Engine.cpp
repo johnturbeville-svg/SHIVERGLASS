@@ -4,6 +4,7 @@
 #include "PitchVoice.h"
 #include "DelayLine.h"
 #include "Svf.h"
+#include "Diffuser.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -28,11 +29,12 @@ constexpr float kMaxSpliceMs = 2000.0f, kMaxDelayMs = 2000.0f, kMaxRatio = 4.0f;
 struct Engine::Impl {
   double sr = 48000; int maxBlock = 512;
   Params p; bool fresh = true;
-  Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, lowCut, highCut;
+  Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, smear, lowCut, highCut;
   RingBuffer buffer;
   PitchVoice voiceA[2], voiceB[2];
   DelayLine delayLine;
   Svf hp[2], lp[2];
+  Diffuser diffuser;
   float loopOut[2] = {0, 0};
 
   void allocate() {
@@ -42,15 +44,16 @@ struct Engine::Impl {
     buffer.allocate(2, reach + voiceA[0].alignReach() + 16);
     delayLine.allocate(2, int(sr * kMaxDelayMs * 0.001) + 4);
     for (int c = 0; c < 2; ++c) { hp[c].prepare(sr); lp[c].prepare(sr); }
+    diffuser.prepare(sr);
   }
   void clearState() {
-    buffer.clear(); delayLine.clear();
+    buffer.clear(); delayLine.clear(); diffuser.reset();
     for (int c = 0; c < 2; ++c) { voiceA[c].reset(); voiceB[c].reset(); hp[c].reset(); lp[c].reset(); loopOut[c] = 0; }
     const float s = float(sr);
     mix.reset(s, 20, p.mix); out.reset(s, 20, dbToGain(p.outputDb));
     splice.reset(s, 100, p.spliceMs); delay.reset(s, 100, p.delayMs);
     pitchA.reset(s, 20, p.pitchA); pitchB.reset(s, 20, p.pitchB);
-    blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback);
+    blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback); smear.reset(s, 20, p.smear);
     lowCut.reset(s, 20, p.lowCutHz); highCut.reset(s, 20, p.highCutHz);
     fresh = true;
   }
@@ -77,13 +80,14 @@ void Engine::setParams(const Params& in) {
   p.pitchB = std::clamp(p.pitchB, -24.0f, 24.0f);
   p.feedback = std::clamp(p.feedback, 0.0f, 1.0f);
   p.blend = std::clamp(p.blend, 0.0f, 1.0f);
+  p.smear = std::clamp(p.smear, 0.0f, 1.0f);
   p.width = std::clamp(p.width, 0.0f, 1.0f);
   p.lowCutHz = std::clamp(p.lowCutHz, 20.0f, 2000.0f);
   p.highCutHz = std::clamp(p.highCutHz, 1000.0f, 20000.0f);
   s.p = p;
-  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.lowCutHz, p.highCutHz};
-  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.lowCut, &s.highCut};
-  for (int i = 0; i < 11; ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
+  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.lowCutHz, p.highCutHz};
+  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.smear, &s.lowCut, &s.highCut};
+  for (size_t i = 0; i < std::size(sm); ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
   s.fresh = false;
 }
 void Engine::setTempo(double) {}
@@ -99,7 +103,7 @@ void Engine::process(float* left, float* right, int n) {
     const float m = s.mix.next(), g = s.out.next();
     const float spliceS = s.splice.next() * msToSamples, delayS = s.delay.next() * msToSamples;
     const float semisA = s.pitchA.next(), semisB = s.pitchB.next(), fb = s.feedback.next();
-    const float bl = s.blend.next(), wd = s.width.next();
+    const float bl = s.blend.next(), wd = s.width.next(), sm = s.smear.next();
     const float lc = s.lowCut.next(), hc = s.highCut.next();
     float wet[2];
     for (int c = 0; c < 2; ++c) s.buffer.write(c, dry[c] + std::tanh(fb * s.loopOut[c]));
@@ -124,6 +128,7 @@ void Engine::process(float* left, float* right, int n) {
       gA * (mA - sA) * sqrt2 * std::sin(thA) + gB * (mB - sB) * sqrt2 * std::sin(thB)};
     for (int c = 0; c < 2; ++c) {
       float v = s.delayLine.process(c, mixed[c], delayS);
+      v = s.diffuser.process(c, v, sm);
       v = s.hp[c].highpass(v, lc);
       v = s.lp[c].lowpass(v, hc);
       s.loopOut[c] = v;

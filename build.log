@@ -156,3 +156,56 @@ CMake Deprecation Warning at build/_deps/doctest-src/CMakeLists.txt:1 (cmake_min
 [2/4] Linking CXX static library engine/libsg_engine.a
 [3/4] Linking CXX executable tests/sg_tests
 [4/4] Linking CXX executable render/sg_render
+[0/2] Re-checking globbed directories...
+-- GLOB mismatch!
+-- GLOB mismatch!
+[1/2] Re-running CMake...
+CMake Deprecation Warning at build/_deps/doctest-src/CMakeLists.txt:1 (cmake_minimum_required):
+  Compatibility with CMake < 3.5 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value or use a ...<max> suffix to tell
+  CMake that the project does not need compatibility with older versions.
+
+
+-- Using the multi-header code from /home/user/shiverglass/build/_deps/json-src/include/
+-- Configuring done (0.5s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/user/shiverglass/build
+[0/2] Re-checking globbed directories...
+[1/5] Building CXX object engine/CMakeFiles/sg_engine.dir/src/Diffuser.cpp.o
+[2/5] Linking CXX static library engine/libsg_engine.a
+[3/5] Linking CXX executable render/sg_render
+[4/5] Building CXX object tests/CMakeFiles/sg_tests.dir/test_diffuser.cpp.o
+In file included from /usr/include/c++/13/vector:66,
+                 from /home/user/shiverglass/engine/src/Diffuser.h:2,
+                 from /home/user/shiverglass/tests/test_diffuser.cpp:2:
+In member function 'constexpr std::vector<_Tp, _Alloc>::const_reference std::vector<_Tp, _Alloc>::operator[](size_type) const [with _Tp = float; _Alloc = std::allocator<float>]',
+    inlined from 'double energy(const std::vector<float>&, size_t, size_t)' at /home/user/shiverglass/tests/test_diffuser.cpp:15:87,
+    inlined from 'void DOCTEST_ANON_FUNC_4()' at /home/user/shiverglass/tests/test_diffuser.cpp:26:3:
+/usr/include/c++/13/bits/stl_vector.h:1148:46: warning: iteration 4611686018427387903 invokes undefined behavior [-Waggressive-loop-optimizations]
+ 1148 |         return *(this->_M_impl._M_start + __n);
+      |                                              ^
+In function 'double energy(const std::vector<float>&, size_t, size_t)',
+    inlined from 'void DOCTEST_ANON_FUNC_4()' at /home/user/shiverglass/tests/test_diffuser.cpp:26:3:
+/home/user/shiverglass/tests/test_diffuser.cpp:15:41: note: within this loop
+   15 |   double e = 0; for (size_t i = from; i < std::min(to, v.size()); ++i) e += double(v[i]) * v[i]; return e;
+      |                                       ~~^~~~~~~~~~~~~~~~~~~~~~~~
+In member function 'constexpr std::vector<_Tp, _Alloc>::const_reference std::vector<_Tp, _Alloc>::operator[](size_type) const [with _Tp = float; _Alloc = std::allocator<float>]',
+    inlined from 'double energy(const std::vector<float>&, size_t, size_t)' at /home/user/shiverglass/tests/test_diffuser.cpp:15:87,
+    inlined from 'void DOCTEST_ANON_FUNC_6()' at /home/user/shiverglass/tests/test_diffuser.cpp:30:26:
+/usr/include/c++/13/bits/stl_vector.h:1148:46: warning: iteration 4611686018427387903 invokes undefined behavior [-Waggressive-loop-optimizations]
+ 1148 |         return *(this->_M_impl._M_start + __n);
+      |                                              ^
+In function 'double energy(const std::vector<float>&, size_t, size_t)',
+    inlined from 'void DOCTEST_ANON_FUNC_6()' at /home/user/shiverglass/tests/test_diffuser.cpp:30:26:
+/home/user/shiverglass/tests/test_diffuser.cpp:15:41: note: within this loop
+   15 |   double e = 0; for (size_t i = from; i < std::min(to, v.size()); ++i) e += double(v[i]) * v[i]; return e;
+      |                                       ~~^~~~~~~~~~~~~~~~~~~~~~~~
+[5/5] Linking CXX executable tests/sg_tests
+[0/2] Re-checking globbed directories...
+[1/5] Building CXX object engine/CMakeFiles/sg_engine.dir/src/Diffuser.cpp.o
+[2/5] Building CXX object engine/CMakeFiles/sg_engine.dir/src/Engine.cpp.o
+[3/5] Linking CXX static library engine/libsg_engine.a
+[4/5] Linking CXX executable render/sg_render
+[5/5] Linking CXX executable tests/sg_tests
