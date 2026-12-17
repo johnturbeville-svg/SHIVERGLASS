@@ -28,9 +28,9 @@ constexpr float kMaxSpliceMs = 2000.0f, kMaxDelayMs = 2000.0f, kMaxRatio = 4.0f;
 struct Engine::Impl {
   double sr = 48000; int maxBlock = 512;
   Params p; bool fresh = true;
-  Smoother mix, out, splice, delay, pitchA, feedback, lowCut, highCut;
+  Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, lowCut, highCut;
   RingBuffer buffer;
-  PitchVoice voiceA[2];
+  PitchVoice voiceA[2], voiceB[2];
   DelayLine delayLine;
   Svf hp[2], lp[2];
   float loopOut[2] = {0, 0};
@@ -38,17 +38,19 @@ struct Engine::Impl {
   void allocate() {
     const int reach = int(sr * kMaxSpliceMs * 0.001 * (1.0 + kMaxRatio));
     for (auto& v : voiceA) v.prepare(sr);
+    for (auto& v : voiceB) v.prepare(sr);
     buffer.allocate(2, reach + voiceA[0].alignReach() + 16);
     delayLine.allocate(2, int(sr * kMaxDelayMs * 0.001) + 4);
     for (int c = 0; c < 2; ++c) { hp[c].prepare(sr); lp[c].prepare(sr); }
   }
   void clearState() {
     buffer.clear(); delayLine.clear();
-    for (int c = 0; c < 2; ++c) { voiceA[c].reset(); hp[c].reset(); lp[c].reset(); loopOut[c] = 0; }
+    for (int c = 0; c < 2; ++c) { voiceA[c].reset(); voiceB[c].reset(); hp[c].reset(); lp[c].reset(); loopOut[c] = 0; }
     const float s = float(sr);
     mix.reset(s, 20, p.mix); out.reset(s, 20, dbToGain(p.outputDb));
     splice.reset(s, 100, p.spliceMs); delay.reset(s, 100, p.delayMs);
-    pitchA.reset(s, 20, p.pitchA); feedback.reset(s, 20, p.feedback);
+    pitchA.reset(s, 20, p.pitchA); pitchB.reset(s, 20, p.pitchB);
+    blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback);
     lowCut.reset(s, 20, p.lowCutHz); highCut.reset(s, 20, p.highCutHz);
     fresh = true;
   }
@@ -74,12 +76,14 @@ void Engine::setParams(const Params& in) {
   p.pitchA = std::clamp(p.pitchA, -24.0f, 24.0f);
   p.pitchB = std::clamp(p.pitchB, -24.0f, 24.0f);
   p.feedback = std::clamp(p.feedback, 0.0f, 1.0f);
+  p.blend = std::clamp(p.blend, 0.0f, 1.0f);
+  p.width = std::clamp(p.width, 0.0f, 1.0f);
   p.lowCutHz = std::clamp(p.lowCutHz, 20.0f, 2000.0f);
   p.highCutHz = std::clamp(p.highCutHz, 1000.0f, 20000.0f);
   s.p = p;
-  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.feedback, p.lowCutHz, p.highCutHz};
-  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.feedback, &s.lowCut, &s.highCut};
-  for (int i = 0; i < 8; ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
+  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.lowCutHz, p.highCutHz};
+  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.lowCut, &s.highCut};
+  for (int i = 0; i < 11; ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
   s.fresh = false;
 }
 void Engine::setTempo(double) {}
@@ -94,14 +98,32 @@ void Engine::process(float* left, float* right, int n) {
     const float dry[2] = {left[i], right[i]};
     const float m = s.mix.next(), g = s.out.next();
     const float spliceS = s.splice.next() * msToSamples, delayS = s.delay.next() * msToSamples;
-    const float semis = s.pitchA.next(), fb = s.feedback.next();
+    const float semisA = s.pitchA.next(), semisB = s.pitchB.next(), fb = s.feedback.next();
+    const float bl = s.blend.next(), wd = s.width.next();
     const float lc = s.lowCut.next(), hc = s.highCut.next();
     float wet[2];
     for (int c = 0; c < 2; ++c) s.buffer.write(c, dry[c] + std::tanh(fb * s.loopOut[c]));
     s.buffer.advance();
+    // Voices. Width adds a small right-channel splice offset for decorrelation.
+    float va[2], vb[2];
     for (int c = 0; c < 2; ++c) {
-      float v = s.voiceA[c].process(s.buffer, c, spliceS, semis, s.p.reverse);
-      v = s.delayLine.process(c, v, delayS);
+      const float sp = c ? spliceS * (1.0f + 0.03f * wd) : spliceS;
+      va[c] = s.voiceA[c].process(s.buffer, c, sp, semisA, s.p.reverse);
+      vb[c] = bl > 0.0f ? s.voiceB[c].process(s.buffer, c, sp, semisB, s.p.reverse) : 0.0f;
+    }
+    // Equal-power blend; width scales each voice's side signal and spreads A left / B right
+    // in proportion to how much both voices are present (spread = width * sin(blend*pi)).
+    const float gA = std::cos(bl * halfPi), gB = std::sin(bl * halfPi);
+    const float spread = wd * std::sin(bl * 2.0f * halfPi);
+    const float thA = halfPi * 0.5f * (1.0f - spread), thB = halfPi * 0.5f * (1.0f + spread);
+    constexpr float sqrt2 = 1.41421356f;
+    const float mA = 0.5f * (va[0] + va[1]), sA = 0.5f * (va[0] - va[1]) * wd;
+    const float mB = 0.5f * (vb[0] + vb[1]), sB = 0.5f * (vb[0] - vb[1]) * wd;
+    const float mixed[2] = {
+      gA * (mA + sA) * sqrt2 * std::cos(thA) + gB * (mB + sB) * sqrt2 * std::cos(thB),
+      gA * (mA - sA) * sqrt2 * std::sin(thA) + gB * (mB - sB) * sqrt2 * std::sin(thB)};
+    for (int c = 0; c < 2; ++c) {
+      float v = s.delayLine.process(c, mixed[c], delayS);
       v = s.hp[c].highpass(v, lc);
       v = s.lp[c].lowpass(v, hc);
       s.loopOut[c] = v;
