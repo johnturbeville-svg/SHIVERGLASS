@@ -5,6 +5,7 @@
 #include "DelayLine.h"
 #include "Svf.h"
 #include "Diffuser.h"
+#include "Envelope.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -35,6 +36,10 @@ struct Engine::Impl {
   DelayLine delayLine;
   Svf hp[2], lp[2];
   Diffuser diffuser;
+  Envelope envelope;
+  float gateGain = 1, gateAtt = 0, gateRel = 0; int gateHold = 0, gateHoldSamples = 0;
+  float duckEnv = 0, duckAtt = 0, duckRel = 0;
+  double bloomPos = 1e12;
   float loopOut[2] = {0, 0};
 
   void allocate() {
@@ -45,9 +50,14 @@ struct Engine::Impl {
     delayLine.allocate(2, int(sr * kMaxDelayMs * 0.001) + 4);
     for (int c = 0; c < 2; ++c) { hp[c].prepare(sr); lp[c].prepare(sr); }
     diffuser.prepare(sr);
+    envelope.prepare(sr);
+    gateAtt = std::exp(-1.0f / float(0.001 * sr)); gateRel = std::exp(-1.0f / float(0.020 * sr));
+    gateHoldSamples = int(0.050 * sr);
+    duckAtt = std::exp(-1.0f / float(0.001 * sr)); duckRel = std::exp(-1.0f / float(0.200 * sr));
   }
   void clearState() {
-    buffer.clear(); delayLine.clear(); diffuser.reset();
+    buffer.clear(); delayLine.clear(); diffuser.reset(); envelope.reset();
+    gateGain = p.gateDb > -80.0f ? 0.0f : 1.0f; gateHold = 0; duckEnv = 0; bloomPos = 1e12;
     for (int c = 0; c < 2; ++c) { voiceA[c].reset(); voiceB[c].reset(); hp[c].reset(); lp[c].reset(); loopOut[c] = 0; }
     const float s = float(sr);
     mix.reset(s, 20, p.mix); out.reset(s, 20, dbToGain(p.outputDb));
@@ -81,6 +91,10 @@ void Engine::setParams(const Params& in) {
   p.feedback = std::clamp(p.feedback, 0.0f, 1.0f);
   p.blend = std::clamp(p.blend, 0.0f, 1.0f);
   p.smear = std::clamp(p.smear, 0.0f, 1.0f);
+  p.gateDb = std::clamp(p.gateDb, -80.0f, 0.0f);
+  p.duck = std::clamp(p.duck, 0.0f, 1.0f);
+  p.bloomMs = std::clamp(p.bloomMs, 0.0f, 2000.0f);
+  if (s.fresh) s.gateGain = p.gateDb > -80.0f ? 0.0f : 1.0f;
   p.width = std::clamp(p.width, 0.0f, 1.0f);
   p.lowCutHz = std::clamp(p.lowCutHz, 20.0f, 2000.0f);
   p.highCutHz = std::clamp(p.highCutHz, 1000.0f, 20000.0f);
@@ -106,7 +120,23 @@ void Engine::process(float* left, float* right, int n) {
     const float bl = s.blend.next(), wd = s.width.next(), sm = s.smear.next();
     const float lc = s.lowCut.next(), hc = s.highCut.next();
     float wet[2];
-    for (int c = 0; c < 2; ++c) s.buffer.write(c, dry[c] + std::tanh(fb * s.loopOut[c]));
+    // Shared detector: drives Gate, Duck and Bloom.
+    const float level = std::max(std::abs(dry[0]), std::abs(dry[1]));
+    const float env = s.envelope.process(level);
+    if (s.envelope.onset()) s.bloomPos = 0;
+    float gateTarget = 1.0f;
+    if (s.p.gateDb > -80.0f) {
+      if (env > std::pow(10.0f, s.p.gateDb / 20.0f)) s.gateHold = s.gateHoldSamples;
+      else if (s.gateHold > 0) --s.gateHold;
+      gateTarget = s.gateHold > 0 ? 1.0f : 0.0f;
+    }
+    s.gateGain = gateTarget + (gateTarget > s.gateGain ? s.gateAtt : s.gateRel) * (s.gateGain - gateTarget);
+    s.duckEnv = level + (level > s.duckEnv ? s.duckAtt : s.duckRel) * (s.duckEnv - level);
+    const float duckGain = 1.0f - s.p.duck * std::clamp(s.duckEnv * 4.0f, 0.0f, 1.0f);
+    const double bloomLen = double(s.p.bloomMs) * msToSamples;
+    const float bloomGain = bloomLen <= 0.0 ? 1.0f : float(std::min(1.0, s.bloomPos / bloomLen));
+    s.bloomPos += 1.0;
+    for (int c = 0; c < 2; ++c) s.buffer.write(c, dry[c] * s.gateGain + std::tanh(fb * s.loopOut[c]));
     s.buffer.advance();
     // Voices. Width adds a small right-channel splice offset for decorrelation.
     float va[2], vb[2];
@@ -132,7 +162,7 @@ void Engine::process(float* left, float* right, int n) {
       v = s.hp[c].highpass(v, lc);
       v = s.lp[c].lowpass(v, hc);
       s.loopOut[c] = v;
-      wet[c] = v;
+      wet[c] = v * duckGain * bloomGain;
     }
     const float dg = std::cos(m * halfPi), wg = std::sin(m * halfPi);
     left[i] = (dry[0] * dg + wet[0] * wg) * g;
