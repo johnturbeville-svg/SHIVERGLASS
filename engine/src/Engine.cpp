@@ -7,6 +7,7 @@
 #include "Diffuser.h"
 #include "Envelope.h"
 #include "Swirl.h"
+#include "Stutter.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -31,7 +32,7 @@ constexpr float kMaxSpliceMs = 2000.0f, kMaxDelayMs = 2000.0f, kMaxRatio = 4.0f;
 struct Engine::Impl {
   double sr = 48000; int maxBlock = 512;
   Params p; bool fresh = true;
-  Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, smear, swirl, lowCut, highCut;
+  Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, smear, swirl, stutter, lowCut, highCut;
   RingBuffer buffer;
   PitchVoice voiceA[2], voiceB[2];
   DelayLine delayLine;
@@ -39,6 +40,7 @@ struct Engine::Impl {
   Diffuser diffuser;
   Envelope envelope;
   Swirl swirlLfo;
+  Stutter stutterer;
   float gateGain = 1, gateAtt = 0, gateRel = 0; int gateHold = 0, gateHoldSamples = 0;
   float duckEnv = 0, duckAtt = 0, duckRel = 0;
   double bloomPos = 1e12;
@@ -54,19 +56,20 @@ struct Engine::Impl {
     diffuser.prepare(sr);
     envelope.prepare(sr);
     swirlLfo.prepare(sr);
+    stutterer.prepare(sr, int(sr * kMaxSpliceMs * 0.001) + 4);
     gateAtt = std::exp(-1.0f / float(0.001 * sr)); gateRel = std::exp(-1.0f / float(0.020 * sr));
     gateHoldSamples = int(0.050 * sr);
     duckAtt = std::exp(-1.0f / float(0.001 * sr)); duckRel = std::exp(-1.0f / float(0.200 * sr));
   }
   void clearState() {
-    buffer.clear(); delayLine.clear(); diffuser.reset(); envelope.reset(); swirlLfo.reset();
+    buffer.clear(); delayLine.clear(); diffuser.reset(); envelope.reset(); swirlLfo.reset(); stutterer.reset();
     gateGain = p.gateDb > -80.0f ? 0.0f : 1.0f; gateHold = 0; duckEnv = 0; bloomPos = 1e12;
     for (int c = 0; c < 2; ++c) { voiceA[c].reset(); voiceB[c].reset(); hp[c].reset(); lp[c].reset(); loopOut[c] = 0; }
     const float s = float(sr);
     mix.reset(s, 20, p.mix); out.reset(s, 20, dbToGain(p.outputDb));
     splice.reset(s, 100, p.spliceMs); delay.reset(s, 100, p.delayMs);
     pitchA.reset(s, 20, p.pitchA); pitchB.reset(s, 20, p.pitchB);
-    blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback); smear.reset(s, 20, p.smear); swirl.reset(s, 20, p.swirl);
+    blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback); smear.reset(s, 20, p.smear); swirl.reset(s, 20, p.swirl); stutter.reset(s, 20, p.stutter);
     lowCut.reset(s, 20, p.lowCutHz); highCut.reset(s, 20, p.highCutHz);
     fresh = true;
   }
@@ -95,6 +98,7 @@ void Engine::setParams(const Params& in) {
   p.blend = std::clamp(p.blend, 0.0f, 1.0f);
   p.smear = std::clamp(p.smear, 0.0f, 1.0f);
   p.swirl = std::clamp(p.swirl, 0.0f, 1.0f);
+  p.stutter = std::clamp(p.stutter, 0.0f, 1.0f);
   p.gateDb = std::clamp(p.gateDb, -80.0f, 0.0f);
   p.duck = std::clamp(p.duck, 0.0f, 1.0f);
   p.bloomMs = std::clamp(p.bloomMs, 0.0f, 2000.0f);
@@ -103,13 +107,13 @@ void Engine::setParams(const Params& in) {
   p.lowCutHz = std::clamp(p.lowCutHz, 20.0f, 2000.0f);
   p.highCutHz = std::clamp(p.highCutHz, 1000.0f, 20000.0f);
   s.p = p;
-  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.swirl, p.lowCutHz, p.highCutHz};
-  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.smear, &s.swirl, &s.lowCut, &s.highCut};
+  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.swirl, p.stutter, p.lowCutHz, p.highCutHz};
+  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.smear, &s.swirl, &s.stutter, &s.lowCut, &s.highCut};
   for (size_t i = 0; i < std::size(sm); ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
   s.fresh = false;
 }
 void Engine::setTempo(double) {}
-void Engine::setSeed(uint32_t) {}
+void Engine::setSeed(uint32_t seed) { impl->stutterer.setSeed(seed); }
 
 void Engine::process(float* left, float* right, int n) {
   DenormalGuard guard;
@@ -124,6 +128,7 @@ void Engine::process(float* left, float* right, int n) {
     const float bl = s.blend.next(), wd = s.width.next(), sm = s.smear.next();
     const auto sw = s.swirlLfo.next(s.swirl.next());
     const float wobble = sw.centsOffset * 0.01f;
+    const float stutterProb = s.stutter.next();
     const float lc = s.lowCut.next(), hc = s.highCut.next();
     float wet[2];
     // Shared detector: drives Gate, Duck and Bloom.
@@ -164,6 +169,7 @@ void Engine::process(float* left, float* right, int n) {
       gA * (mA - sA) * sqrt2 * std::sin(thA) + gB * (mB - sB) * sqrt2 * std::sin(thB)};
     for (int c = 0; c < 2; ++c) {
       float v = s.delayLine.process(c, mixed[c], delayS);
+      v = s.stutterer.process(c, v, spliceS, stutterProb);
       v = s.diffuser.process(c, v, sm);
       v = s.hp[c].highpass(v, lc);
       v = s.lp[c].lowpass(v, hc);
