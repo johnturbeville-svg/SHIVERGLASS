@@ -9,6 +9,7 @@
 #include "Swirl.h"
 #include "Stutter.h"
 #include "Vintage.h"
+#include "Sync.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -33,7 +34,9 @@ constexpr float kMaxSpliceMs = 2000.0f, kMaxDelayMs = 2000.0f, kMaxRatio = 4.0f;
 
 struct Engine::Impl {
   double sr = 48000; int maxBlock = 512;
-  Params p; bool fresh = true;
+  Params p; bool fresh = true; double bpm = 120;
+  float spliceTarget() const { return p.spliceSync != NoteValue::Off ? std::max(10.0f, noteToMs(p.spliceSync, bpm)) : p.spliceMs; }
+  float delayTarget() const { return p.delaySync != NoteValue::Off ? noteToMs(p.delaySync, bpm) : p.delayMs; }
   Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, smear, swirl, stutter, lowCut, highCut, freezeAmt, vintageAmt;
   RingBuffer buffer;
   PitchVoice voiceA[2], voiceB[2];
@@ -73,7 +76,7 @@ struct Engine::Impl {
     for (int c = 0; c < 2; ++c) { voiceA[c].reset(); voiceB[c].reset(); hp[c].reset(); lp[c].reset(); loopOut[c] = 0; }
     const float s = float(sr);
     mix.reset(s, 20, p.mix); out.reset(s, 20, dbToGain(p.outputDb));
-    splice.reset(s, 100, p.spliceMs); delay.reset(s, 100, p.delayMs);
+    splice.reset(s, 100, spliceTarget()); delay.reset(s, 100, delayTarget());
     pitchA.reset(s, 20, p.pitchA); pitchB.reset(s, 20, p.pitchB);
     blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback); smear.reset(s, 20, p.smear); swirl.reset(s, 20, p.swirl); stutter.reset(s, 20, p.stutter);
     freezeAmt.reset(s, 50, p.freeze ? 1.0f : 0.0f); vintageAmt.reset(s, 20, p.vintage ? 1.0f : 0.0f);
@@ -114,12 +117,17 @@ void Engine::setParams(const Params& in) {
   p.lowCutHz = std::clamp(p.lowCutHz, 20.0f, 2000.0f);
   p.highCutHz = std::clamp(p.highCutHz, 1000.0f, 20000.0f);
   s.p = p;
-  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.swirl, p.stutter, p.lowCutHz, p.highCutHz, p.freeze ? 1.0f : 0.0f, p.vintage ? 1.0f : 0.0f};
+  const float targets[] = {p.mix, dbToGain(p.outputDb), s.spliceTarget(), s.delayTarget(), p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.swirl, p.stutter, p.lowCutHz, p.highCutHz, p.freeze ? 1.0f : 0.0f, p.vintage ? 1.0f : 0.0f};
   Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.smear, &s.swirl, &s.stutter, &s.lowCut, &s.highCut, &s.freezeAmt, &s.vintageAmt};
   for (size_t i = 0; i < std::size(sm); ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
   s.fresh = false;
 }
-void Engine::setTempo(double) {}
+void Engine::setTempo(double bpm) {
+  auto& s = *impl;
+  s.bpm = bpm > 0.0 ? bpm : 120.0;
+  if (s.fresh) { s.splice.snap(s.spliceTarget()); s.delay.snap(s.delayTarget()); }
+  else { s.splice.setTarget(s.spliceTarget()); s.delay.setTarget(s.delayTarget()); }
+}
 void Engine::setSeed(uint32_t seed) { impl->stutterer.setSeed(seed); }
 
 void Engine::process(float* left, float* right, int n) {
