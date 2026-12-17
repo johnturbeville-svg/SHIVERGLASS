@@ -100,3 +100,36 @@ CMake Deprecation Warning at build/_deps/doctest-src/CMakeLists.txt:1 (cmake_min
 [3/5] Building CXX object engine/CMakeFiles/sg_engine.dir/src/Engine.cpp.o
 [4/5] Linking CXX static library engine/libsg_engine.a
 [5/5] Linking CXX executable tests/sg_tests
+CMake Deprecation Warning at build/_deps/doctest-src/CMakeLists.txt:1 (cmake_minimum_required):
+  Compatibility with CMake < 3.5 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value or use a ...<max> suffix to tell
+  CMake that the project does not need compatibility with older versions.
+
+
+-- Using the multi-header code from /home/user/shiverglass/build/_deps/json-src/include/
+-- Configuring done (9.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/user/shiverglass/build
+[0/2] Re-checking globbed directories...
+[1/12] Building CXX object render/CMakeFiles/sg_render.dir/main.cpp.o
+[2/12] Building CXX object render/CMakeFiles/sg_render_lib.dir/ToneGen.cpp.o
+[3/12] Building CXX object render/CMakeFiles/sg_render_lib.dir/Wav.cpp.o
+[4/12] Building CXX object tests/CMakeFiles/sg_tests.dir/test_engine_basic.cpp.o
+[5/12] Building CXX object tests/CMakeFiles/sg_tests.dir/test_pitchvoice.cpp.o
+[6/12] Building CXX object tests/CMakeFiles/sg_tests.dir/test_core_loop.cpp.o
+[7/12] Building CXX object render/CMakeFiles/sg_render_lib.dir/PresetJson.cpp.o
+[8/12] Linking CXX static library render/libsg_render_lib.a
+[9/12] Linking CXX executable render/sg_render
+[10/12] Building CXX object tests/CMakeFiles/sg_tests.dir/test_preset_json.cpp.o
+[11/12] Building CXX object tests/CMakeFiles/sg_tests.dir/test_main.cpp.o
+[12/12] Linking CXX executable tests/sg_tests
+[0/2] Re-checking globbed directories...
+[1/7] Building CXX object render/CMakeFiles/sg_render_lib.dir/ToneGen.cpp.o
+[2/7] Building CXX object render/CMakeFiles/sg_render_lib.dir/PresetJson.cpp.o
+[3/7] Building CXX object render/CMakeFiles/sg_render_lib.dir/Wav.cpp.o
+[4/7] Linking CXX static library render/libsg_render_lib.a
+[5/7] Linking CXX executable tests/sg_tests
+[6/7] Building CXX object render/CMakeFiles/sg_render.dir/main.cpp.o
+[7/7] Linking CXX executable render/sg_render
