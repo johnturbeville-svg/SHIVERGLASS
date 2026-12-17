@@ -25,6 +25,23 @@ inline float measureFreq(const std::vector<float>& v, float sr) {
   }
   return count > 0 ? float(count * sr / (last - first)) : 0.0f;
 }
+// Dominant frequency: Goertzel power scan on a Hann-windowed signal, coarse then fine.
+inline float goertzelPower(const std::vector<float>& v, float hz, float sr) {
+  const double w = 2.0 * std::numbers::pi * hz / sr, c = 2.0 * std::cos(w);
+  double s1 = 0, s2 = 0; const size_t n = v.size();
+  for (size_t i = 0; i < n; ++i) {
+    const double win = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * i / (n - 1));
+    const double s0 = v[i] * win + c * s1 - s2; s2 = s1; s1 = s0;
+  }
+  return float(s1 * s1 + s2 * s2 - c * s1 * s2);
+}
+inline float dominantFreq(const std::vector<float>& v, float sr, float lo = 20.0f, float hi = 5000.0f) {
+  float best = lo, bp = -1;
+  for (float f = lo; f <= hi; f += 2.0f) { float p = goertzelPower(v, f, sr); if (p > bp) { bp = p; best = f; } }
+  const float c = best; bp = -1;
+  for (float f = c - 2.0f; f <= c + 2.0f; f += 0.05f) { float p = goertzelPower(v, f, sr); if (p > bp) { bp = p; best = f; } }
+  return best;
+}
 inline float maxJump(const std::vector<float>& v) {
   float m = 0; for (size_t i = 1; i < v.size(); ++i) m = std::max(m, std::abs(v[i] - v[i - 1])); return m;
 }
