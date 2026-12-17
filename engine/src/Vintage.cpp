@@ -1,4 +1,5 @@
 #include "Vintage.h"
+#include <algorithm>
 #include <cmath>
 namespace sg {
 namespace { constexpr float kCut = 8000.0f, kHoldHz = 31250.0f, kSteps = 2048.0f; } // 12-bit = +-2048 steps
@@ -17,7 +18,8 @@ float Vintage::process(int ch, float x, float amount) {
   if (holdPhase[ch] >= 1.0) {
     holdPhase[ch] -= std::floor(holdPhase[ch]);
     std::uniform_real_distribution<float> u(-0.5f, 0.5f);
-    const float dither = (u(rng) + u(rng)) / kSteps;
+    // Dither fades out below one quantisation step so true silence stays silent.
+    const float dither = (u(rng) + u(rng)) / kSteps * std::min(1.0f, std::abs(y) * kSteps);
     held[ch] = std::round((y + dither) * kSteps) / kSteps;
   }
   y = std::tanh(1.5f * held[ch]) / 1.5f;

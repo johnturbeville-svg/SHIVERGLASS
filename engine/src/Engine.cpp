@@ -51,6 +51,10 @@ struct Engine::Impl {
   float gateGain = 1, gateAtt = 0, gateRel = 0; int gateHold = 0, gateHoldSamples = 0;
   float duckEnv = 0, duckAtt = 0, duckRel = 0;
   double bloomPos = 1e12;
+  float gateLin = 0;
+  // Cached trig: recomputed only when the smoothed value moves.
+  float lastMix = -1, dg = 1, wg = 0;
+  float lastBl = -1, lastWd = -1, gA = 1, gB = 0, cA = 1, sA2 = 1, cB = 1, sB2 = 1;
   float loopOut[2] = {0, 0};
 
   void allocate() {
@@ -113,6 +117,7 @@ void Engine::setParams(const Params& in) {
   p.duck = std::clamp(p.duck, 0.0f, 1.0f);
   p.bloomMs = std::clamp(p.bloomMs, 0.0f, 2000.0f);
   if (s.fresh) s.gateGain = p.gateDb > -80.0f ? 0.0f : 1.0f;
+  s.gateLin = std::pow(10.0f, p.gateDb / 20.0f);
   p.width = std::clamp(p.width, 0.0f, 1.0f);
   p.lowCutHz = std::clamp(p.lowCutHz, 20.0f, 2000.0f);
   p.highCutHz = std::clamp(p.highCutHz, 1000.0f, 20000.0f);
@@ -152,7 +157,7 @@ void Engine::process(float* left, float* right, int n) {
     if (s.envelope.onset()) s.bloomPos = 0;
     float gateTarget = 1.0f;
     if (s.p.gateDb > -80.0f) {
-      if (env > std::pow(10.0f, s.p.gateDb / 20.0f)) s.gateHold = s.gateHoldSamples;
+      if (env > s.gateLin) s.gateHold = s.gateHoldSamples;
       else if (s.gateHold > 0) --s.gateHold;
       gateTarget = s.gateHold > 0 ? 1.0f : 0.0f;
     }
@@ -179,15 +184,20 @@ void Engine::process(float* left, float* right, int n) {
     }
     // Equal-power blend; width scales each voice's side signal and spreads A left / B right
     // in proportion to how much both voices are present (spread = width * sin(blend*pi)).
-    const float gA = std::cos(bl * halfPi), gB = std::sin(bl * halfPi);
-    const float spread = wd * std::sin(bl * 2.0f * halfPi);
-    const float thA = halfPi * 0.5f * (1.0f - spread), thB = halfPi * 0.5f * (1.0f + spread);
-    constexpr float sqrt2 = 1.41421356f;
+    if (bl != s.lastBl || wd != s.lastWd) {
+      s.lastBl = bl; s.lastWd = wd;
+      s.gA = std::cos(bl * halfPi); s.gB = std::sin(bl * halfPi);
+      const float spread = wd * std::sin(bl * 2.0f * halfPi);
+      const float thA = halfPi * 0.5f * (1.0f - spread), thB = halfPi * 0.5f * (1.0f + spread);
+      constexpr float sqrt2 = 1.41421356f;
+      s.cA = sqrt2 * std::cos(thA); s.sA2 = sqrt2 * std::sin(thA); s.cB = sqrt2 * std::cos(thB); s.sB2 = sqrt2 * std::sin(thB);
+    }
+    const float gA = s.gA, gB = s.gB;
     const float mA = 0.5f * (va[0] + va[1]), sA = 0.5f * (va[0] - va[1]) * wd;
     const float mB = 0.5f * (vb[0] + vb[1]), sB = 0.5f * (vb[0] - vb[1]) * wd;
     const float mixed[2] = {
-      gA * (mA + sA) * sqrt2 * std::cos(thA) + gB * (mB + sB) * sqrt2 * std::cos(thB),
-      gA * (mA - sA) * sqrt2 * std::sin(thA) + gB * (mB - sB) * sqrt2 * std::sin(thB)};
+      gA * (mA + sA) * s.cA + gB * (mB + sB) * s.cB,
+      gA * (mA - sA) * s.sA2 + gB * (mB - sB) * s.sB2};
     for (int c = 0; c < 2; ++c) {
       float v = s.delayLine.process(c, mixed[c], delayS);
       v = s.stutterer.process(c, v, spliceS, stutterProb);
@@ -197,7 +207,8 @@ void Engine::process(float* left, float* right, int n) {
       s.loopOut[c] = v;
       wet[c] = s.vintage.process(c, v * duckGain * bloomGain, vin) * (c ? sw.panR : sw.panL);
     }
-    const float dg = std::cos(m * halfPi), wg = std::sin(m * halfPi);
+    if (m != s.lastMix) { s.lastMix = m; s.dg = std::cos(m * halfPi); s.wg = std::sin(m * halfPi); }
+    const float dg = s.dg, wg = s.wg;
     left[i] = (dry[0] * dg + wet[0] * wg) * g;
     if (right != left) right[i] = (dry[1] * dg + wet[1] * wg) * g;
   }

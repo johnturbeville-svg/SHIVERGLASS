@@ -7,12 +7,12 @@ public:
   void reset();
   float process(const RingBuffer& rb, int ch, float spliceSamples, float semitones, bool reverse);
   // Extra buffer (samples) needed beyond the raw splice reach, for slice alignment.
-  int alignReach() const { return searchMax + window + 4; }
+  int alignReach() const { return maxSearch + maxWindow + 8; }
 private:
   double ago(double p, double S, double r, bool reverse) const;
-  double align(const RingBuffer& rb, int ch, double agoNew, double agoOther) const;
-  double phase = 0;
+  double align(const RingBuffer& rb, int ch, double agoNew, double agoOther, double S) const;
+  double phase = 0, lastSemis = 1e9, ratio = 1;
   double offset[2] = {0, 0};
-  int searchMax = 480, window = 480;
+  int maxSearch = 480, maxWindow = 480;
 };
 }
