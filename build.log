@@ -411,3 +411,6 @@ CMake Deprecation Warning at build/_deps/doctest-src/CMakeLists.txt:1 (cmake_min
 [3/5] Linking CXX executable tests/sg_tests
 [4/5] Linking CXX executable render/sg_render
 [5/5] Linking CXX executable tests/sg_bench
+[0/2] Re-checking globbed directories...
+[1/2] Building CXX object render/CMakeFiles/sg_render.dir/main.cpp.o
+[2/2] Linking CXX executable render/sg_render
