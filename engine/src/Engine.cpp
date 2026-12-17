@@ -8,6 +8,7 @@
 #include "Envelope.h"
 #include "Swirl.h"
 #include "Stutter.h"
+#include "Vintage.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -26,13 +27,14 @@ struct DenormalGuard {
 #endif
 };
 float dbToGain(float db) { return std::pow(10.0f, db / 20.0f); }
+constexpr double kFreezeLoopSec = 2.0;
 constexpr float kMaxSpliceMs = 2000.0f, kMaxDelayMs = 2000.0f, kMaxRatio = 4.0f; // +24 st
 }
 
 struct Engine::Impl {
   double sr = 48000; int maxBlock = 512;
   Params p; bool fresh = true;
-  Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, smear, swirl, stutter, lowCut, highCut;
+  Smoother mix, out, splice, delay, pitchA, pitchB, blend, width, feedback, smear, swirl, stutter, lowCut, highCut, freezeAmt, vintageAmt;
   RingBuffer buffer;
   PitchVoice voiceA[2], voiceB[2];
   DelayLine delayLine;
@@ -41,6 +43,8 @@ struct Engine::Impl {
   Envelope envelope;
   Swirl swirlLfo;
   Stutter stutterer;
+  Vintage vintage;
+  int freezeLoop = 96000;
   float gateGain = 1, gateAtt = 0, gateRel = 0; int gateHold = 0, gateHoldSamples = 0;
   float duckEnv = 0, duckAtt = 0, duckRel = 0;
   double bloomPos = 1e12;
@@ -57,12 +61,14 @@ struct Engine::Impl {
     envelope.prepare(sr);
     swirlLfo.prepare(sr);
     stutterer.prepare(sr, int(sr * kMaxSpliceMs * 0.001) + 4);
+    vintage.prepare(sr);
+    freezeLoop = int(sr * kFreezeLoopSec);
     gateAtt = std::exp(-1.0f / float(0.001 * sr)); gateRel = std::exp(-1.0f / float(0.020 * sr));
     gateHoldSamples = int(0.050 * sr);
     duckAtt = std::exp(-1.0f / float(0.001 * sr)); duckRel = std::exp(-1.0f / float(0.200 * sr));
   }
   void clearState() {
-    buffer.clear(); delayLine.clear(); diffuser.reset(); envelope.reset(); swirlLfo.reset(); stutterer.reset();
+    buffer.clear(); delayLine.clear(); diffuser.reset(); envelope.reset(); swirlLfo.reset(); stutterer.reset(); vintage.reset();
     gateGain = p.gateDb > -80.0f ? 0.0f : 1.0f; gateHold = 0; duckEnv = 0; bloomPos = 1e12;
     for (int c = 0; c < 2; ++c) { voiceA[c].reset(); voiceB[c].reset(); hp[c].reset(); lp[c].reset(); loopOut[c] = 0; }
     const float s = float(sr);
@@ -70,6 +76,7 @@ struct Engine::Impl {
     splice.reset(s, 100, p.spliceMs); delay.reset(s, 100, p.delayMs);
     pitchA.reset(s, 20, p.pitchA); pitchB.reset(s, 20, p.pitchB);
     blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback); smear.reset(s, 20, p.smear); swirl.reset(s, 20, p.swirl); stutter.reset(s, 20, p.stutter);
+    freezeAmt.reset(s, 50, p.freeze ? 1.0f : 0.0f); vintageAmt.reset(s, 20, p.vintage ? 1.0f : 0.0f);
     lowCut.reset(s, 20, p.lowCutHz); highCut.reset(s, 20, p.highCutHz);
     fresh = true;
   }
@@ -107,8 +114,8 @@ void Engine::setParams(const Params& in) {
   p.lowCutHz = std::clamp(p.lowCutHz, 20.0f, 2000.0f);
   p.highCutHz = std::clamp(p.highCutHz, 1000.0f, 20000.0f);
   s.p = p;
-  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.swirl, p.stutter, p.lowCutHz, p.highCutHz};
-  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.smear, &s.swirl, &s.stutter, &s.lowCut, &s.highCut};
+  const float targets[] = {p.mix, dbToGain(p.outputDb), p.spliceMs, p.delayMs, p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.swirl, p.stutter, p.lowCutHz, p.highCutHz, p.freeze ? 1.0f : 0.0f, p.vintage ? 1.0f : 0.0f};
+  Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.smear, &s.swirl, &s.stutter, &s.lowCut, &s.highCut, &s.freezeAmt, &s.vintageAmt};
   for (size_t i = 0; i < std::size(sm); ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
   s.fresh = false;
 }
@@ -128,7 +135,7 @@ void Engine::process(float* left, float* right, int n) {
     const float bl = s.blend.next(), wd = s.width.next(), sm = s.smear.next();
     const auto sw = s.swirlLfo.next(s.swirl.next());
     const float wobble = sw.centsOffset * 0.01f;
-    const float stutterProb = s.stutter.next();
+    const float stutterProb = s.stutter.next(), frz = s.freezeAmt.next(), vin = s.vintageAmt.next();
     const float lc = s.lowCut.next(), hc = s.highCut.next();
     float wet[2];
     // Shared detector: drives Gate, Duck and Bloom.
@@ -147,7 +154,13 @@ void Engine::process(float* left, float* right, int n) {
     const double bloomLen = double(s.p.bloomMs) * msToSamples;
     const float bloomGain = bloomLen <= 0.0 ? 1.0f : float(std::min(1.0, s.bloomPos / bloomLen));
     s.bloomPos += 1.0;
-    for (int c = 0; c < 2; ++c) s.buffer.write(c, dry[c] * s.gateGain + std::tanh(fb * s.loopOut[c]));
+    // Freeze crossfades the buffer input from live audio to a copy of itself 2 s ago, so the last
+    // 2 s circulate unchanged (steady pitch, no build-up) while the voices keep reading them.
+    for (int c = 0; c < 2; ++c) {
+      const float live = dry[c] * s.gateGain + std::tanh(fb * s.loopOut[c]);
+      const float in = frz > 0.0f ? live + frz * (s.buffer.readHermite(c, s.freezeLoop - 1) - live) : live;
+      s.buffer.write(c, in);
+    }
     s.buffer.advance();
     // Voices. Width adds a small right-channel splice offset for decorrelation.
     float va[2], vb[2];
@@ -174,7 +187,7 @@ void Engine::process(float* left, float* right, int n) {
       v = s.hp[c].highpass(v, lc);
       v = s.lp[c].lowpass(v, hc);
       s.loopOut[c] = v;
-      wet[c] = v * duckGain * bloomGain * (c ? sw.panR : sw.panL);
+      wet[c] = s.vintage.process(c, v * duckGain * bloomGain, vin) * (c ? sw.panR : sw.panL);
     }
     const float dg = std::cos(m * halfPi), wg = std::sin(m * halfPi);
     left[i] = (dry[0] * dg + wet[0] * wg) * g;
