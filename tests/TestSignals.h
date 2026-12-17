@@ -52,3 +52,16 @@ inline float peak(const std::vector<float>& v) { float m = 0; for (float x : v) 
 inline bool hasNaN(const std::vector<float>& v) { for (float x : v) if (!std::isfinite(x)) return true; return false; }
 inline float db(float lin) { return 20.0f * std::log10(std::max(lin, 1e-12f)); }
 }
+#include <random>
+namespace sgt {
+inline std::vector<float> noise(int n, float amp = 0.5f, unsigned seed = 7) {
+  std::mt19937 g(seed); std::uniform_real_distribution<float> u(-amp, amp);
+  std::vector<float> v(n); for (auto& x : v) x = u(g); return v;
+}
+inline int argPeak(const std::vector<float>& v, int from, int to) {
+  int b = from; for (int i = from; i < to; ++i) if (std::abs(v[i]) > std::abs(v[b])) b = i; return b;
+}
+inline float bandPower(const std::vector<float>& v, float sr, std::initializer_list<float> freqs) {
+  double s = 0; for (float f : freqs) s += goertzelPower(v, f, sr); return float(s / freqs.size());
+}
+}
