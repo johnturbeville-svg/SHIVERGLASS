@@ -51,6 +51,7 @@ struct Engine::Impl {
   float gateGain = 1, gateAtt = 0, gateRel = 0; int gateHold = 0, gateHoldSamples = 0;
   float duckEnv = 0, duckAtt = 0, duckRel = 0;
   double bloomPos = 1e12;
+  float bloomGain = 1, bloomFall = 0.001f;
   float gateLin = 0;
   // Cached trig: recomputed only when the smoothed value moves.
   float lastMix = -1, dg = 1, wg = 0;
@@ -60,9 +61,9 @@ struct Engine::Impl {
   void allocate() {
     const int reach = int(sr * kMaxSpliceMs * 0.001 * (1.0 + kMaxRatio));
     for (auto& v : voiceA) v.prepare(sr);
-    for (auto& v : voiceB) v.prepare(sr);
+    for (auto& v : voiceB) v.prepare(sr, 0.25); // offset so A and B don't search on the same sample
     buffer.allocate(2, reach + voiceA[0].alignReach() + 16);
-    delayLine.allocate(2, int(sr * kMaxDelayMs * 0.001) + 4);
+    delayLine.allocate(2, int(sr * kMaxDelayMs * 0.001) + 4, int(0.050 * sr)); // 50 ms tap crossfade
     for (int c = 0; c < 2; ++c) { hp[c].prepare(sr); lp[c].prepare(sr); }
     diffuser.prepare(sr);
     envelope.prepare(sr);
@@ -72,6 +73,7 @@ struct Engine::Impl {
     freezeLoop = int(sr * kFreezeLoopSec);
     gateAtt = std::exp(-1.0f / float(0.001 * sr)); gateRel = std::exp(-1.0f / float(0.020 * sr));
     gateHoldSamples = int(0.050 * sr);
+    bloomFall = float(1.0 / (0.005 * sr)); // old tail fades out over 5 ms on a new onset
     duckAtt = std::exp(-1.0f / float(0.001 * sr)); duckRel = std::exp(-1.0f / float(0.200 * sr));
   }
   void clearState() {
@@ -85,6 +87,8 @@ struct Engine::Impl {
     blend.reset(s, 20, p.blend); width.reset(s, 20, p.width); feedback.reset(s, 20, p.feedback); smear.reset(s, 20, p.smear); swirl.reset(s, 20, p.swirl); stutter.reset(s, 20, p.stutter);
     freezeAmt.reset(s, 50, p.freeze ? 1.0f : 0.0f); vintageAmt.reset(s, 20, p.vintage ? 1.0f : 0.0f);
     lowCut.reset(s, 20, p.lowCutHz); highCut.reset(s, 20, p.highCutHz);
+    delayLine.jumpTo(delayTarget() * float(sr) * 0.001f);
+    bloomGain = 1;
     fresh = true;
   }
 };
@@ -125,12 +129,13 @@ void Engine::setParams(const Params& in) {
   const float targets[] = {p.mix, dbToGain(p.outputDb), s.spliceTarget(), s.delayTarget(), p.pitchA, p.pitchB, p.blend, p.width, p.feedback, p.smear, p.swirl, p.stutter, p.lowCutHz, p.highCutHz, p.freeze ? 1.0f : 0.0f, p.vintage ? 1.0f : 0.0f};
   Smoother* sm[] = {&s.mix, &s.out, &s.splice, &s.delay, &s.pitchA, &s.pitchB, &s.blend, &s.width, &s.feedback, &s.smear, &s.swirl, &s.stutter, &s.lowCut, &s.highCut, &s.freezeAmt, &s.vintageAmt};
   for (size_t i = 0; i < std::size(sm); ++i) { if (s.fresh) sm[i]->snap(targets[i]); else sm[i]->setTarget(targets[i]); }
+  if (s.fresh) s.delayLine.jumpTo(s.delayTarget() * float(s.sr) * 0.001f);
   s.fresh = false;
 }
 void Engine::setTempo(double bpm) {
   auto& s = *impl;
   s.bpm = bpm > 0.0 ? bpm : 120.0;
-  if (s.fresh) { s.splice.snap(s.spliceTarget()); s.delay.snap(s.delayTarget()); }
+  if (s.fresh) { s.splice.snap(s.spliceTarget()); s.delay.snap(s.delayTarget()); s.delayLine.jumpTo(s.delayTarget() * float(s.sr) * 0.001f); }
   else { s.splice.setTarget(s.spliceTarget()); s.delay.setTarget(s.delayTarget()); }
 }
 void Engine::setSeed(uint32_t seed) { impl->stutterer.setSeed(seed); }
@@ -143,7 +148,7 @@ void Engine::process(float* left, float* right, int n) {
   for (int i = 0; i < n; ++i) {
     const float dry[2] = {left[i], right[i]};
     const float m = s.mix.next(), g = s.out.next();
-    const float spliceS = s.splice.next() * msToSamples, delayS = s.delay.next() * msToSamples;
+    const float spliceS = s.splice.next() * msToSamples, delayS = s.delayTarget() * msToSamples;
     const float semisA = s.pitchA.next(), semisB = s.pitchB.next(), fb = s.feedback.next();
     const float bl = s.blend.next(), wd = s.width.next(), sm = s.smear.next();
     const auto sw = s.swirlLfo.next(s.swirl.next());
@@ -165,7 +170,9 @@ void Engine::process(float* left, float* right, int n) {
     s.duckEnv = level + (level > s.duckEnv ? s.duckAtt : s.duckRel) * (s.duckEnv - level);
     const float duckGain = 1.0f - s.p.duck * std::clamp(s.duckEnv * 4.0f, 0.0f, 1.0f);
     const double bloomLen = double(s.p.bloomMs) * msToSamples;
-    const float bloomGain = bloomLen <= 0.0 ? 1.0f : float(std::min(1.0, s.bloomPos / bloomLen));
+    const float bloomTarget = bloomLen <= 0.0 ? 1.0f : float(std::min(1.0, s.bloomPos / bloomLen));
+    s.bloomGain = std::max(bloomTarget, s.bloomGain - s.bloomFall);
+    const float bloomGain = s.bloomGain;
     s.bloomPos += 1.0;
     // Freeze crossfades the buffer input from live audio to a copy of itself 2 s ago, so the last
     // 2 s circulate unchanged (steady pitch, no build-up) while the voices keep reading them.
