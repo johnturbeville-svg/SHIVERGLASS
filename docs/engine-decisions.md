@@ -1,0 +1,47 @@
+# Engine build decisions
+
+Rulings and deferred minors recorded while building the engine plan (docs/plans/2026-12-17-shiverglass-engine.md).
+
+- Task 1: Ruling: added 'output gain +6 dB' test — stub made mix/silence tests pass trivially, needed a real RED — none
+- Task 2: Ruling: pitch tests use spectral peak (dominantFreq, Goertzel) instead of zero-crossing measureFreq — head crossfades add stray crossings — none to product
+- Task 2: Ruling: reverse test uses chirp cross-correlation instead of "ramp mean slope < 0" — a ramp's long-run slope is positive for any bounded delay, the plan's test could never pass — none
+- Task 2: Ruling: added WSOLA-style slice alignment (0–10 ms nudge on each slice start) — plain two-head shifter cancels at some frequencies (-12 st on 220 Hz measured 100 Hz: 10 Hz warble); spec anti-goal is clean sound — adds up to 10 ms extra lag and CPU; watch in Task 12 benchmark
+- Task 3: Ruling: first setParams after prepare/reset snaps smoothers instead of ramping from defaults — avoids a 20–100 ms glide on load — none
+- Task 3: Ruling: added a low-cut test alongside high-cut — spec has both filters — none
+- Task 3: Ruling: Splice and Delay smoothed over 100 ms (others 20 ms) — instant changes would jump read positions and click — knob response slightly laggy
+- Task 4: Ruling: fifth_reverse dev preset uses Voice A at +7 (Voice B arrives in Task 5) — none
+- Task 5: Ruling: Width spread scales with sin(blend*pi) and Width also scales each voice's side signal — the plan's "A hard left, B hard right" would leave the right channel silent at the default Blend (all A) — at blend 0/1 Width only changes stereo depth, not A/B placement
+- Task 5: Ruling: added test "width with a single voice stays centred but decorrelated" — pins the case above — none
+- Task 6: Ruling: Smear always runs all 8 allpass stages and crossfades dry→diffused by amount, instead of varying the stage count — switching stage count mid-play would click — low-amount smear sounds like a blend rather than a lighter diffusion
+- Task 6: Ruling: added engine-level test "engine smear blurs repeats" — proves Smear is wired into the loop — none
+- Task 7: Ruling: Gate at -80 dB counts as off (always open) — spec default "off (-80)" — none
+- Task 7: Ruling: added test "onset re-arms after a real pause" — legato test alone would pass with a detector that never re-triggers — none
+- Task 8: Ruling: Swirl pan depth capped at 80% of a full sweep and applied to the wet output (not inside the feedback loop) — a full sweep silences one side; inside the loop it would compound each repeat — less extreme rotation
+- Task 9: Ruling: a stutter period lasts n*floor(S/n) samples (can be a few samples shorter than S) and the RNG is drawn at every boundary even at probability 0 — keeps fragments sample-exact and seeds stable — negligible timing drift vs Splice
+- Task 9: Ruling: added test "engine stutter changes the wet signal" — proves wiring — none
+- Task 10: Ruling: Freeze loops the last 2 s of the splice buffer unchanged instead of forcing loop gain to 1 — gain 1 through a +12 voice would climb an octave every pass into aliased fizz — the frozen pad is a 2 s cycle, so it may have an audible seam once per 2 s
+- Task 10: Ruling: Vintage uses 4-pole 8 kHz low-passes before and after the sample-hold (not one 10 kHz 2-pole) and saturation tanh(1.5x)/1.5 (unity small-signal gain) — the plan's filter can't reach its own 20 dB test and the plan's tanh normalisation adds +4 dB when switched on — darker vintage tone than planned
+- Task 10: Ruling: added test "releasing freeze lets the loop decay" passes before implementation (nothing froze); its real RED is covered by "freeze sustains" — none
+- Task 11: Ruling: plan's engine sync test said "spliceSync 1/4 ⇒ impulse at 500 ms" but with Reverse off and pitch 0 the splice adds no delay; tested delaySync instead (plan text already amended) — none
+- Task 12: Ruling: slice-alignment search now scales with the splice (range and window = min(10 ms, S/2)), coarse step 4 then fine ±3, integer reads; ring buffer rounded to power of two — 10 ms splices cost 93% CPU before (fixed: 2.9%) — alignment slightly less exact at tiny splices
+- Task 12: Ruling: Vintage dither fades out below one quantisation step — dither made silent input hiss at -67 dB (caught by sample-rate-change test) — none
+- Task 12: Ruling: random-sweep bound is 4.0 × the +12 dB output gain the sweep can pick — plan's 4.0 bound ignores Output gain — none
+- Task 13: Ruling: added --freeze-at SEC to sg_render — a preset with freeze on from the start would freeze silence — none
+- Final: fixed Reverse toggle click — "toggling reverse does not click" RED(0.62)→GREEN, suite 65/65
+- Final: fixed Splice/Pitch/Width/Sync zipper and Swirl wobble growing with splice (heads now integrate position per sample, direction latched per slice) — "splice jumps do not zipper" RED(0.73)→GREEN, "pitch changes do not chirp" RED(0.20)→GREEN, "swirl wobble does not grow with splice length" RED(1041 Hz)→GREEN, suite 65/65
+- Final: fixed Delay varispeed sweep (50 ms crossfade between old and new tap) — "delay changes crossfade instead of varispeed" RED(0.56)→GREEN, suite 65/65
+- Final: fixed Bloom hard cut (old tail falls over 5 ms) — "bloom onset fades the old tail instead of cutting it" RED(0.13)→GREEN, suite 65/65
+- Final: fixed alignment cost growing with sample rate (stride scales with sr/48k; Voice B searches a quarter-slice later than A) — "slice alignment cost does not grow with sample rate" RED(468480 vs 46080)→GREEN, suite 65/65
+- Final: Ruling: the reviewer's 192 kHz/32-sample worst-block spikes can't be verified here — a fixed dummy workload in this container shows p99.9 92 µs and max 2.6 ms on its own; search work per call at 192 kHz now equals 48 kHz — if wrong, dropouts at tiny buffers on 192 kHz projects; must be checked in FL Studio
+- Final: Ruling: the sync-switching test passed before any fix in our harness (the reviewer measured 0.12 with a different probe) — kept as a guard; the head rewrite removes the cause anyway — none
+- Final: Ruling: Bloom fall-off is 5 ms, not 20 ms — 20 ms let the new note's attack leak before the swell (broke "bloom swells") — a very loud tail could still give a soft tick
+- Final: minor (deferred): bloomMs and duck not smoothed — small wet-gain step when moving those knobs
+- Final: minor (deferred): buffer sizing omits the 1.03 width factor; fits only via power-of-two rounding
+- Final: minor (deferred): process() before prepare() is undefined behaviour (hosts always prepare first)
+- Final: minor (deferred): NaN parameters pass std::clamp and poison the loop
+- Final: minor (deferred): reset() does not re-seed the Stutter RNG
+- Final: minor (deferred): std::uniform_* distributions differ between MSVC and GCC, so stutter patterns differ per platform for a seed
+- Final: minor (deferred): render/main.cpp relies on transitive includes (<algorithm>, <cstdint>) — may not compile on MSVC
+- Final: minor (deferred): no denormal guard on ARM64
+- Final: minor (deferred): build.log is committed; should be gitignored
+- Final: minor (deferred): clean delay arrives 1 sample after Delay (ago >= 1)

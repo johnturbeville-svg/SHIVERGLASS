@@ -1,0 +1,5 @@
+add_library(sg_render_lib STATIC PresetJson.cpp Wav.cpp ToneGen.cpp)
+target_include_directories(sg_render_lib PUBLIC . ${dr_libs_SOURCE_DIR})
+target_link_libraries(sg_render_lib PUBLIC sg_engine nlohmann_json::nlohmann_json)
+add_executable(sg_render main.cpp)
+target_link_libraries(sg_render PRIVATE sg_render_lib)

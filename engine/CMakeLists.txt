@@ -1,0 +1,8 @@
+file(GLOB SG_ENGINE_SRC CONFIGURE_DEPENDS src/*.cpp)
+add_library(sg_engine STATIC ${SG_ENGINE_SRC})
+target_include_directories(sg_engine PUBLIC include PRIVATE src)
+if(MSVC)
+  target_compile_options(sg_engine PRIVATE /W4)
+else()
+  target_compile_options(sg_engine PRIVATE -Wall -Wextra)
+endif()
