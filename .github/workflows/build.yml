@@ -61,9 +61,13 @@ jobs:
         run: ./build-plugin/tests/Release/sg_tests.exe
       - name: VST3 validator
         run: ./build-sdk/validator.exe build-plugin/out/Shiverglass.vst3
+      - name: Stage artifact
+        run: |
+          mkdir -p dist
+          cp -R build-plugin/out/Shiverglass.vst3 dist/
+          cp docs/fl-studio-test.md dist/
       - uses: actions/upload-artifact@v4
         with:
           name: Shiverglass-windows-vst3
-          path: |
-            build-plugin/out/Shiverglass.vst3/**
-            docs/fl-studio-test.md
+          path: dist/
+          if-no-files-found: error
