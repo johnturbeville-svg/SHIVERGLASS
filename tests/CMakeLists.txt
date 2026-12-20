@@ -1,6 +1,6 @@
 file(GLOB SG_TEST_SRC CONFIGURE_DEPENDS test_*.cpp)
 add_executable(sg_tests ${SG_TEST_SRC})
-target_link_libraries(sg_tests PRIVATE sg_engine sg_render_lib doctest::doctest)
+target_link_libraries(sg_tests PRIVATE sg_engine sg_plugin_core sg_render_lib doctest::doctest)
 target_include_directories(sg_tests PRIVATE ${CMAKE_SOURCE_DIR}/engine/src ${CMAKE_SOURCE_DIR}/render)
 add_test(NAME sg_tests COMMAND sg_tests)
 add_executable(sg_bench bench_engine.cpp)
