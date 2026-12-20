@@ -1,5 +1,7 @@
 // sg_render --in <wav|tone:pluck|tone:chord|tone:drums> --preset <json> --out <wav> [--bpm 120] [--seed 1] [--tail-sec 6] [--freeze-at SEC]
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <string>

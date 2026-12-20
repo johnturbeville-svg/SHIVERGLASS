@@ -93,7 +93,7 @@ struct Engine::Impl {
   }
 };
 
-Engine::Engine() : impl(std::make_unique<Impl>()) {}
+Engine::Engine() : impl(std::make_unique<Impl>()) { prepare(48000.0, 512); }
 Engine::~Engine() = default;
 
 void Engine::prepare(double sampleRate, int maxBlock) {
@@ -106,6 +106,12 @@ void Engine::reset() { impl->clearState(); }
 void Engine::setParams(const Params& in) {
   auto& s = *impl;
   Params p = in;
+  // Hosts can send NaN/Inf; keep the last accepted value for any non-finite field.
+  float* nf[] = {&p.spliceMs, &p.delayMs, &p.pitchA, &p.pitchB, &p.blend, &p.feedback, &p.smear, &p.swirl,
+                 &p.stutter, &p.bloomMs, &p.width, &p.mix, &p.lowCutHz, &p.highCutHz, &p.gateDb, &p.duck, &p.outputDb};
+  const float* old[] = {&s.p.spliceMs, &s.p.delayMs, &s.p.pitchA, &s.p.pitchB, &s.p.blend, &s.p.feedback, &s.p.smear, &s.p.swirl,
+                        &s.p.stutter, &s.p.bloomMs, &s.p.width, &s.p.mix, &s.p.lowCutHz, &s.p.highCutHz, &s.p.gateDb, &s.p.duck, &s.p.outputDb};
+  for (size_t i = 0; i < std::size(nf); ++i) if (!std::isfinite(*nf[i])) *nf[i] = *old[i];
   p.mix = std::clamp(p.mix, 0.0f, 1.0f);
   p.outputDb = std::clamp(p.outputDb, -24.0f, 12.0f);
   p.spliceMs = std::clamp(p.spliceMs, 10.0f, kMaxSpliceMs);
