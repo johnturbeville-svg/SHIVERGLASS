@@ -3,7 +3,11 @@
 
 namespace sg {
 void HostAdapter::prepare(double sampleRate, int maxBlock) {
-  maxBlock_ = std::max(1, maxBlock);
+  maxBlock = std::max(1, maxBlock);
+  // Same rate and the block still fits: clear state only. Hosts may call this on the audio thread.
+  if (sampleRate == sampleRate_ && maxBlock <= maxBlock_) { engine_.reset(); return; }
+  sampleRate_ = sampleRate;
+  maxBlock_ = maxBlock;
   l_.assign(size_t(maxBlock_), 0.0f);
   r_.assign(size_t(maxBlock_), 0.0f);
   engine_.prepare(sampleRate, maxBlock_);

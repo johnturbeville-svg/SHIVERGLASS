@@ -74,3 +74,37 @@ TEST_CASE("zero frames is a no-op") {
   a.process(in, 2, out, 2, 0);
   CHECK(x == 0.25); CHECK(y == 0.75);
 }
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+namespace { std::atomic<bool> gCountAllocs{false}; std::atomic<int> gAllocs{0}; }
+void* operator new(std::size_t n) {
+  if (gCountAllocs) ++gAllocs;
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+TEST_CASE("re-prepare at the same rate and block size does not allocate") {
+  // Hosts call OnReset from setProcessing, possibly on the audio thread: no allocation allowed there.
+  HostAdapter a; adapterInit(a, Params{}, 512);
+  gAllocs = 0; gCountAllocs = true;
+  a.prepare(48000, 512);
+  a.prepare(48000, 256);   // smaller block fits the existing scratch
+  gCountAllocs = false;
+  CHECK(gAllocs.load() == 0);
+}
+
+TEST_CASE("re-prepare clears the echo tail") {
+  HostAdapter a; adapterInit(a, Params{}, 512);
+  std::vector<double> l(512, 0.5), r(512, 0.5);
+  double* io[2] = {l.data(), r.data()};
+  for (int k = 0; k < 40; ++k) { std::fill(l.begin(), l.end(), 0.5); std::fill(r.begin(), r.end(), 0.5); a.process(io, 2, io, 2, 512); }
+  a.prepare(48000, 512);
+  std::fill(l.begin(), l.end(), 0.0); std::fill(r.begin(), r.end(), 0.0);
+  a.process(io, 2, io, 2, 512);
+  double e = 0; for (double x : l) e += x * x;
+  CHECK(e < 1e-12);
+}
