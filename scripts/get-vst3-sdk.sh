@@ -19,7 +19,7 @@ if [ ! -f "$SRC/pluginterfaces/vst/ivstaudioprocessor.h" ]; then
 fi
 
 if [ ! -f "$DEST/public.sdk/source/vst/vstsinglecomponenteffect.h" ]; then
-  rm -rf "$DEST"
+  for d in pluginterfaces base public.sdk cmake; do rm -rf "${DEST:?}/$d"; done   # keep iPlug2's tracked README.md
   mkdir -p "$DEST"
   for d in pluginterfaces base public.sdk cmake; do cp -R "$SRC/$d" "$DEST/"; done
   cp "$SRC/CMakeLists.txt" "$SRC/LICENSE.txt" "$DEST/" 2>/dev/null || true
