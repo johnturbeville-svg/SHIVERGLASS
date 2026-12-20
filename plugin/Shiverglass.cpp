@@ -1,6 +1,7 @@
 #include "Shiverglass.h"
 #include "IPlug_include_in_plug_src.h"
 #include "IControls.h"
+#include "Layout.h"
 #include <array>
 
 Shiverglass::Shiverglass(const InstanceInfo& info)
@@ -35,8 +36,49 @@ Shiverglass::Shiverglass(const InstanceInfo& info)
   mLayoutFunc = [&](IGraphics* pGraphics) {
     pGraphics->AttachPanelBackground(IColor(255, 24, 26, 34));
     pGraphics->LoadFont("Roboto-Regular", ROBOTO_FN);
+
+    const IColor text(255, 220, 226, 240);
+    const IVStyle style = DEFAULT_STYLE
+      .WithColor(kBG, IColor(255, 24, 26, 34))
+      .WithColor(kFG, IColor(255, 52, 58, 76))
+      .WithColor(kPR, IColor(255, 120, 170, 230))
+      .WithColor(kFR, IColor(255, 90, 100, 130))
+      .WithColor(kHL, IColor(60, 160, 200, 255))
+      .WithColor(kX1, IColor(255, 150, 200, 255))
+      .WithLabelText(IText(14, text))
+      .WithValueText(IText(13, text))
+      .WithShowValue(true);
+
+    // Builds the control for one parameter, chosen by its kind.
+    auto attach = [&](const IRECT& r, int idx) {
+      const sg::ParamSpec& s = sg::paramSpec(idx);
+      switch (s.kind) {
+        case sg::ParamKind::Enum:
+          pGraphics->AttachControl(new IVMenuButtonControl(r.GetCentredInside(r.W() - 20.f, 60.f), idx, s.name, style));
+          break;
+        case sg::ParamKind::Bool:
+          pGraphics->AttachControl(new IVToggleControl(r.GetCentredInside(r.W() - 30.f, 60.f), idx, s.name, style, "OFF", "ON"));
+          break;
+        default:
+          pGraphics->AttachControl(new IVKnobControl(r.GetPadded(-6.f), idx, s.name, style));
+          break;
+      }
+    };
+
     const IRECT b = pGraphics->GetBounds();
-    pGraphics->AttachControl(new ITextControl(b.GetFromTop(50), "Shiverglass", IText(28, IColor(255, 220, 226, 240))));
+    const IRECT title = b.GetFromTop(50.f);
+    const IRECT utility = b.GetFromBottom(90.f);
+    const IRECT main = b.GetReducedFromTop(50.f).GetReducedFromBottom(90.f).GetPadded(-10.f);
+
+    pGraphics->AttachControl(new ITextControl(title.GetReducedFromRight(220.f), "Shiverglass", IText(28, text)));
+    attach(title.GetFromRight(200.f).GetPadded(-6.f), sg::kLayoutOrder[sg::kFreezeSlot]);
+
+    for (int slot = 0; slot < sg::kMainSlots; ++slot)
+      attach(main.GetGridCell(slot / sg::kMainCols, slot % sg::kMainCols, sg::kMainRows, sg::kMainCols), sg::kLayoutOrder[slot]);
+
+    pGraphics->AttachControl(new IPanelControl(utility, IColor(255, 32, 35, 46)));
+    for (int i = 0; i < sg::kUtilitySlots; ++i)
+      attach(utility.GetGridCell(0, i, 1, sg::kUtilitySlots), sg::kLayoutOrder[sg::kUtilityFirst + i]);
   };
 #endif
 }

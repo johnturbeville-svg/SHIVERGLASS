@@ -42,3 +42,12 @@ TEST_CASE("note names match NoteValue order") {
   CHECK(std::strcmp(noteValueNames()[12], "1/4") == 0);
   CHECK(std::strcmp(noteValueNames()[17], "1 bar") == 0);
 }
+
+#include "Layout.h"
+#include <algorithm>
+
+TEST_CASE("every parameter has exactly one UI slot") {
+  auto order = kLayoutOrder;
+  std::sort(order.begin(), order.end());
+  for (int i = 0; i < kNumParams; ++i) CHECK(order[size_t(i)] == i);
+}
