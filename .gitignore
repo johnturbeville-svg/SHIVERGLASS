@@ -2,3 +2,5 @@
 build/
 renders/
 build.log
+build-sdk/
+build-plugin/
