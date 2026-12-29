@@ -1,4 +1,6 @@
 #include "ParamMap.h"
+#include <cmath>
+#include <iterator>
 
 namespace sg {
 namespace {
@@ -48,7 +50,16 @@ std::array<double, kNumParams> defaultValues() {
   return v;
 }
 
-Params paramsFromValues(const std::array<double, kNumParams>& v) {
+Params paramsFromValues(const std::array<double, kNumParams>& v) { return paramsFromValues(v, Params{}); }
+
+Params paramsFromValues(const std::array<double, kNumParams>& in, const Params& previous) {
+  // Hosts can send NaN/Inf: any non-finite value keeps the previous setting (NaN would read as "off").
+  std::array<double, kNumParams> v = in;
+  const double prevSwitch[kNumParams] = {0, 0, double(previous.spliceSync), double(previous.delaySync),
+                                         previous.reverse ? 1.0 : 0.0};
+  for (int i : {kSpliceSync, kDelaySync, kReverse}) if (!std::isfinite(v[i])) v[i] = prevSwitch[i];
+  if (!std::isfinite(v[kFreeze])) v[kFreeze] = previous.freeze ? 1.0 : 0.0;
+  if (!std::isfinite(v[kVintage])) v[kVintage] = previous.vintage ? 1.0 : 0.0;
   auto pct = [&](int i) { return float(v[i] * 0.01); };
   auto f = [&](int i) { return float(v[i]); };
   auto on = [&](int i) { return v[i] >= 0.5; };
@@ -61,6 +72,14 @@ Params paramsFromValues(const std::array<double, kNumParams>& v) {
   p.bloomMs = f(kBloom); p.width = pct(kWidth); p.freeze = on(kFreeze); p.mix = pct(kMix);
   p.lowCutHz = f(kLowCut); p.highCutHz = f(kHighCut); p.gateDb = f(kGate); p.duck = pct(kDuck);
   p.vintage = on(kVintage); p.outputDb = f(kOutput);
+  float* now[] = {&p.spliceMs, &p.delayMs, &p.pitchA, &p.pitchB, &p.blend, &p.feedback, &p.smear, &p.swirl,
+                  &p.stutter, &p.bloomMs, &p.width, &p.mix, &p.lowCutHz, &p.highCutHz, &p.gateDb, &p.duck, &p.outputDb};
+  const float* was[] = {&previous.spliceMs, &previous.delayMs, &previous.pitchA, &previous.pitchB, &previous.blend,
+                        &previous.feedback, &previous.smear, &previous.swirl, &previous.stutter, &previous.bloomMs,
+                        &previous.width, &previous.mix, &previous.lowCutHz, &previous.highCutHz, &previous.gateDb,
+                        &previous.duck, &previous.outputDb};
+  for (size_t i = 0; i < std::size(now); ++i) if (!std::isfinite(*now[i])) *now[i] = *was[i];
   return p;
 }
 }
+

@@ -108,3 +108,23 @@ TEST_CASE("re-prepare clears the echo tail") {
   double e = 0; for (double x : l) e += x * x;
   CHECK(e < 1e-12);
 }
+
+TEST_CASE("resume after bypass clears old echoes and fades in from dry") {
+  HostAdapter a; adapterInit(a, Params{}, 512);
+  std::vector<double> l(512), r(512);
+  double* io[2] = {l.data(), r.data()};
+  for (int k = 0; k < 40; ++k) { std::fill(l.begin(), l.end(), 0.5); std::fill(r.begin(), r.end(), 0.5); a.process(io, 2, io, 2, 512); }
+  a.resume();
+  // Silence in: no stale echoes may come back.
+  std::fill(l.begin(), l.end(), 0.0); std::fill(r.begin(), r.end(), 0.0);
+  a.process(io, 2, io, 2, 512);
+  double e = 0; for (double x : l) e += x * x;
+  CHECK(e < 1e-12);
+  // Signal in right after a resume: the first samples equal the dry input (matching bypass pass-through).
+  a.resume();
+  const auto src = sgt::sine(440.0f, 48000.0f, 512);
+  for (int i = 0; i < 512; ++i) l[i] = r[i] = src[i];
+  a.process(io, 2, io, 2, 512);
+  CHECK(std::fabs(l[1] - src[1]) < 1e-3);
+  CHECK(std::fabs(r[1] - src[1]) < 1e-3);
+}

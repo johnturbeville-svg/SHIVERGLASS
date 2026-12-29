@@ -51,3 +51,15 @@ TEST_CASE("every parameter has exactly one UI slot") {
   std::sort(order.begin(), order.end());
   for (int i = 0; i < kNumParams; ++i) CHECK(order[size_t(i)] == i);
 }
+
+#include <cmath>
+TEST_CASE("non-finite switch and menu values keep the previous setting") {
+  Params prev; prev.freeze = true; prev.reverse = false; prev.vintage = true;
+  prev.spliceSync = NoteValue::N1_4; prev.delaySync = NoteValue::N1_8; prev.mix = 0.3f;
+  auto v = defaultValues();
+  v[kFreeze] = NAN; v[kReverse] = INFINITY; v[kVintage] = NAN; v[kSpliceSync] = NAN; v[kDelaySync] = -INFINITY; v[kMix] = NAN;
+  const Params p = paramsFromValues(v, prev);
+  CHECK(p.freeze); CHECK_FALSE(p.reverse); CHECK(p.vintage);
+  CHECK(p.spliceSync == NoteValue::N1_4); CHECK(p.delaySync == NoteValue::N1_8);
+  CHECK(p.mix == doctest::Approx(0.3f));
+}
