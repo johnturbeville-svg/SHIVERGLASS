@@ -33,3 +33,15 @@ TEST_CASE("non-finite parameters are ignored") {
   CHECK(finite);
   CHECK(maxDiff < 1e-6f);
 }
+
+TEST_CASE("a non-finite input sample does not poison later output") {
+  sg::Params p; p.feedback = 0.8f;
+  sg::Engine e; e.prepare(48000, 512); e.setParams(p);
+  auto l = sgt::sine(440.0f, 48000.0f, 48000), r = l;
+  l[1000] = NAN; r[2000] = INFINITY;
+  for (size_t i = 0; i < l.size(); i += 512) e.process(l.data() + i, r.data() + i, int(std::min<size_t>(512, l.size() - i)));
+  bool finite = true; double energy = 0;
+  for (size_t i = 24000; i < l.size(); ++i) { finite &= std::isfinite(l[i]) && std::isfinite(r[i]); energy += double(l[i]) * l[i]; }
+  CHECK(finite);
+  CHECK(energy > 1.0);
+}

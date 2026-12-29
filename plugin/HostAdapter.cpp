@@ -8,9 +8,15 @@ void HostAdapter::prepare(double sampleRate, int maxBlock) {
   if (sampleRate == sampleRate_ && maxBlock <= maxBlock_) { engine_.reset(); return; }
   sampleRate_ = sampleRate;
   maxBlock_ = maxBlock;
-  l_.assign(size_t(maxBlock_), 0.0f);
-  r_.assign(size_t(maxBlock_), 0.0f);
+  for (auto* v : {&l_, &r_, &dryL_, &dryR_}) v->assign(size_t(maxBlock_), 0.0f);
+  fadeLen_ = std::max(1, int(sampleRate * 0.010));   // 10 ms
+  fadePos_ = fadeLen_;
   engine_.prepare(sampleRate, maxBlock_);
+}
+
+void HostAdapter::resume() {
+  engine_.reset();
+  fadePos_ = 0;
 }
 
 void HostAdapter::process(double* const* in, int nIn, double* const* out, int nOut, int nFrames) {
@@ -18,8 +24,13 @@ void HostAdapter::process(double* const* in, int nIn, double* const* out, int nO
   const double* inR = nIn > 1 ? in[1] : in[0];
   for (int start = 0; start < nFrames; start += maxBlock_) {
     const int n = std::min(maxBlock_, nFrames - start);
-    for (int i = 0; i < n; ++i) { l_[i] = float(in[0][start + i]); r_[i] = float(inR[start + i]); }
+    for (int i = 0; i < n; ++i) { l_[i] = dryL_[i] = float(in[0][start + i]); r_[i] = dryR_[i] = float(inR[start + i]); }
     engine_.process(l_.data(), r_.data(), n);
+    for (int i = 0; i < n && fadePos_ < fadeLen_; ++i, ++fadePos_) {
+      const float g = float(fadePos_) / float(fadeLen_);
+      l_[i] = dryL_[i] + g * (l_[i] - dryL_[i]);
+      r_[i] = dryR_[i] + g * (r_[i] - dryR_[i]);
+    }
     if (nOut > 1) {
       for (int i = 0; i < n; ++i) { out[0][start + i] = l_[i]; out[1][start + i] = r_[i]; }
     } else {

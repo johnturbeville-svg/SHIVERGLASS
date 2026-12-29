@@ -28,6 +28,8 @@ Shiverglass::Shiverglass(const InstanceInfo& info)
     }
   }
   MakeDefaultPreset("Init", 1);
+  // Feedback up to 100% and Freeze can sound forever: hosts must not cut the tail or suspend us on silence.
+  SetTailSize(kTailInfinite);
 
 #if IPLUG_EDITOR
   mMakeGraphicsFunc = [&]() {
@@ -93,8 +95,19 @@ void Shiverglass::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 {
   std::array<double, sg::kNumParams> v;
   for (int i = 0; i < sg::kNumParams; ++i) v[i] = GetParam(i)->Value();
+  if (mResumePending) { mAdapter.resume(); mResumePending = false; }
+  mLastParams = sg::paramsFromValues(v, mLastParams);
   mAdapter.setTempo(GetTempo());
-  mAdapter.setParams(sg::paramsFromValues(v));
+  mAdapter.setParams(mLastParams);
   mAdapter.process(inputs, NInChansConnected(), outputs, NOutChansConnected(), nFrames);
+}
+#endif
+
+#if defined VST3_API
+Steinberg::tresult PLUGIN_API Shiverglass::process(Steinberg::Vst::ProcessData& data)
+{
+  const Steinberg::tresult result = Plugin::process(data);
+  if (GetBypassed()) mResumePending = true;
+  return result;
 }
 #endif

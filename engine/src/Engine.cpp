@@ -152,7 +152,8 @@ void Engine::process(float* left, float* right, int n) {
   constexpr float halfPi = std::numbers::pi_v<float> * 0.5f;
   const float msToSamples = float(s.sr) * 0.001f;
   for (int i = 0; i < n; ++i) {
-    const float dry[2] = {left[i], right[i]};
+    // A single NaN/Inf from upstream would circulate in the feedback loop forever: treat it as silence.
+    const float dry[2] = {std::isfinite(left[i]) ? left[i] : 0.0f, std::isfinite(right[i]) ? right[i] : 0.0f};
     const float m = s.mix.next(), g = s.out.next();
     const float spliceS = s.splice.next() * msToSamples, delayS = s.delayTarget() * msToSamples;
     const float semisA = s.pitchA.next(), semisB = s.pitchB.next(), fb = s.feedback.next();

@@ -16,4 +16,5 @@ const ParamSpec& paramSpec(int index);
 const char* const* noteValueNames();
 std::array<double, kNumParams> defaultValues();
 Params paramsFromValues(const std::array<double, kNumParams>& v);
+Params paramsFromValues(const std::array<double, kNumParams>& v, const Params& previous);
 }
